@@ -52,9 +52,8 @@ private val edgeFade = Brush.verticalGradient(
 )
 
 @Composable
-fun ChatScreen(bot: Bot, sheet: AvatarSheet?, online: Boolean, chat: Chat, onDictated: (String) -> Unit) {
+fun ChatScreen(bot: Bot, sheet: AvatarSheet?, online: Boolean, chat: Chat, onDictate: () -> Unit) {
     val state = rememberTransformingLazyColumnState()
-    val dictate = rememberDictation(onDictated)
     val newest = chat.messages.firstOrNull()
     val notes = listOfNotNull(
         chat.problem,
@@ -75,16 +74,17 @@ fun ChatScreen(bot: Bot, sheet: AvatarSheet?, online: Boolean, chat: Chat, onDic
         if (!state.isScrollInProgress) atBottom = (state.layoutInfo.visibleItems.firstOrNull()?.index ?: 0) == 0
     }
     LaunchedEffect(newest?.id) {
-        val isNew = lastSeen != null && newest?.id != lastSeen
+        val isNew = lastSeen != null && newest != null && newest.id != lastSeen
         lastSeen = newest?.id
-        if (isNew && atBottom) state.animateScrollToItem(notes.size + newest!!.paragraphs().lastIndex)
+        if (isNew && atBottom) state.animateScrollToItem(notes.size + newest.paragraphs().lastIndex)
     }
     LaunchedEffect(chat.working) {
         if (chat.working && atBottom) state.animateScrollToItem(0)
     }
     LaunchedEffect(chat) {
-        snapshotFlow { state.layoutInfo.visibleItems.lastOrNull()?.index to state.layoutInfo.totalItemsCount }
-            .collect { (last, total) -> if (last == total - 1) chat.loadOlder() }
+        snapshotFlow {
+            Triple(state.layoutInfo.visibleItems.lastOrNull()?.index, state.layoutInfo.totalItemsCount, chat.older)
+        }.collect { (last, total) -> if (last == total - 1) chat.loadOlder() }
     }
 
     ScreenScaffold(
@@ -92,7 +92,7 @@ fun ChatScreen(bot: Bot, sheet: AvatarSheet?, online: Boolean, chat: Chat, onDic
         timeText = { BotTimeText(bot) },
         edgeButton = {
             EdgeButton(
-                onClick = dictate,
+                onClick = onDictate,
                 buttonSize = EdgeButtonSize.Medium,
                 enabled = bot.canSend,
                 colors = bot.buttonColors(),

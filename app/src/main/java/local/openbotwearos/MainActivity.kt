@@ -2,6 +2,7 @@ package local.openbotwearos
 
 import android.net.Uri
 import android.os.Bundle
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,7 +16,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleStartEffect
@@ -30,8 +30,6 @@ import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.emptyFlow
 
 class MainActivity : DictatingActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -40,13 +38,11 @@ class MainActivity : DictatingActivity() {
     }
 }
 
-/** A chat to open, and what you said to that bot, if anything. */
-class Opening(val bot: String, val said: String? = null)
-
 @Composable
-fun App(openings: Flow<Opening> = emptyFlow()) {
+fun App() {
+    val activity = LocalActivity.current as DictatingActivity
     val nav = rememberSwipeDismissableNavController()
-    val settings = LocalContext.current.settings
+    val settings = activity.settings
     var buttonBot by remember { mutableStateOf<String?>(null) }
     val chats = remember { mutableMapOf<String, Chat>() }
     var list by remember { mutableStateOf<BotList?>(null) }
@@ -56,15 +52,19 @@ fun App(openings: Flow<Opening> = emptyFlow()) {
     var problem by remember { mutableStateOf<String?>(null) }
 
     PollWhileVisible(every = 10.seconds) {
-        try {
-            val latest = Bridge.bots()
-            list = latest
-            problem = null
-            if (latest.avatars != null && latest.avatars != latestSheet?.version) {
-                latestSheet = Bridge.avatarSheet(latest.avatars)
-            }
+        problem = try {
+            list = Bridge.bots()
+            null
         } catch (error: BridgeException) {
-            problem = error.message
+            error.message
+        }
+        val version = list?.avatars
+        if (version != null && version != latestSheet?.version) {
+            try {
+                latestSheet = Bridge.avatarSheet(version)
+            } catch (_: BridgeException) {
+                // Letters stand in for the avatars until a later try works.
+            }
         }
     }
 
@@ -74,7 +74,7 @@ fun App(openings: Flow<Opening> = emptyFlow()) {
     }
 
     LaunchedEffect(Unit) {
-        openings.collect { opening ->
+        activity.openings.collect { opening ->
             nav.navigate("chat/${opening.bot}") { popUpTo("bots") }
             if (opening.said != null) nav.navigate("review/${opening.bot}/${Uri.encode(opening.said)}")
         }
@@ -99,20 +99,21 @@ fun App(openings: Flow<Opening> = emptyFlow()) {
                     )
                 }
                 composable("chat/{bot}") { entry ->
-                    val bot = botFor(entry) ?: return@composable Waiting(problem)
+                    val bot = botFor(entry) ?: return@composable NoBot(list, problem)
                     ChatScreen(
                         bot = bot,
                         sheet = sheet,
                         online = list?.online == true,
                         chat = chats.getOrPut(bot.id) { Chat(bot.id) },
-                        onDictated = { nav.navigate("review/${bot.id}/${Uri.encode(it)}") },
+                        onDictate = { activity.dictateTo(bot.id) },
                     )
                 }
                 composable("review/{bot}/{text}") { entry ->
-                    val bot = botFor(entry) ?: return@composable Waiting(problem)
+                    val bot = botFor(entry) ?: return@composable NoBot(list, problem)
                     ReviewScreen(
                         bot = bot,
-                        dictated = entry.arguments?.getString("text").orEmpty(),
+                        text = entry.arguments?.getString("text").orEmpty(),
+                        onDictate = { activity.dictateTo(bot.id) },
                         onSent = { nav.popBackStack() },
                     )
                 }
@@ -122,9 +123,10 @@ fun App(openings: Flow<Opening> = emptyFlow()) {
 }
 
 @Composable
-private fun Waiting(problem: String?) {
-    if (problem == null) return Loading()
-    Box(Modifier.fillMaxSize().padding(horizontal = 24.dp), Alignment.Center) { Note(problem) }
+private fun NoBot(list: BotList?, problem: String?) {
+    val reason = problem ?: "This bot isn't in OpenBot anymore.".takeIf { list != null }
+    if (reason == null) return Loading()
+    Box(Modifier.fillMaxSize().padding(horizontal = 24.dp), Alignment.Center) { Note(reason) }
 }
 
 @Composable

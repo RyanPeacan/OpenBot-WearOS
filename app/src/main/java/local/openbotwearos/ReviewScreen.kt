@@ -32,20 +32,14 @@ import java.util.UUID
 import kotlinx.coroutines.launch
 
 @Composable
-fun ReviewScreen(bot: Bot, dictated: String, onSent: () -> Unit) {
+fun ReviewScreen(bot: Bot, text: String, onDictate: () -> Unit, onSent: () -> Unit) {
     val state = rememberTransformingLazyColumnState()
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
-    var text by rememberSaveable { mutableStateOf(dictated) }
     // OpenBot drops repeats of an ID, so a retry after a lost reply can't send the message twice.
-    var messageId by rememberSaveable { mutableStateOf(UUID.randomUUID().toString()) }
+    val messageId = rememberSaveable { UUID.randomUUID().toString() }
     var sending by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
-
-    val dictateAgain = rememberDictation {
-        text = it
-        messageId = UUID.randomUUID().toString()
-    }
 
     fun send() {
         sending = true
@@ -81,7 +75,7 @@ fun ReviewScreen(bot: Bot, dictated: String, onSent: () -> Unit) {
             item(key = "actions") {
                 Row(Modifier.padding(top = 4.dp), Arrangement.spacedBy(8.dp)) {
                     FilledTonalIconButton(
-                        onClick = dictateAgain,
+                        onClick = onDictate,
                         modifier = Modifier.size(IconButtonDefaults.LargeButtonSize),
                         enabled = !sending,
                     ) {
