@@ -1,0 +1,63 @@
+import { createInterface } from "node:readline/promises";
+import { parseArgs } from "node:util";
+
+const HELP = `Sets up this Mac and your watch. Safe to run again.
+
+  node setup.mjs
+
+  --url <https address>  Use your own address instead of Tailscale Funnel
+  --apk <file>           Install this app file instead of the latest release
+  --new-key              Make a new key. Watches with the old one stop working at once
+  --remove               Remove the service, its key and its address from this Mac
+`;
+
+async function main() {
+  const { values: options } = parseArgs({
+    options: {
+      url: { type: "string" },
+      apk: { type: "string" },
+      "new-key": { type: "boolean" },
+      remove: { type: "boolean" },
+      help: { type: "boolean" },
+    },
+  });
+  if (options.help) return console.log(HELP);
+  if (process.platform !== "darwin") throw new Error("Setup only works on a Mac for now.");
+  const [major, minor] = process.versions.node.split(".").map(Number);
+  if (major < 24 || (major === 24 && minor < 2)) throw new Error("Setup needs Node 24.2 or newer.");
+  if (options.url && !options.url.startsWith("https://")) throw new Error("--url must start with https://");
+
+  // Loaded late: older versions of Node can't even read these files.
+  const { installService, removeService } = await import("./setup/service.mjs");
+  const { openAddress, closeAddress } = await import("./setup/address.mjs");
+  const { setUpWatch } = await import("./setup/watch.mjs");
+
+  if (options.remove) {
+    removeService();
+    closeAddress();
+    return console.log("Removed. To remove the app too: adb uninstall local.openbotwearos");
+  }
+
+  const terminal = createInterface({ input: process.stdin, output: process.stdout });
+  const ask = async (question) => (await terminal.question(question)).trim();
+  const confirm = async (text) => /^y(es)?$/i.test(await ask(`${text}\nContinue? [y/N] `));
+  try {
+    const { key, status } = await installService({ newKey: options["new-key"] });
+    const reachable = status.bots.filter((bot) => bot.canSend).length;
+    console.log(`Service running: ${status.bots.length} bots, ${reachable} can receive messages.`);
+    if (!status.online) console.log("OpenBot is closed. Open it to send messages.");
+
+    const url = options.url?.replace(/\/$/, "") ?? (await openAddress(confirm));
+    console.log(`Address: ${url}`);
+
+    await setUpWatch({ url, key, apk: options.apk, ask });
+    console.log("Done. Bots is open on your watch. You can turn Wireless debugging off again.");
+  } finally {
+    terminal.close();
+  }
+}
+
+main().catch((error) => {
+  console.error(error.message);
+  process.exitCode = 1;
+});
