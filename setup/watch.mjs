@@ -63,13 +63,15 @@ async function waitFor(look, seconds) {
   }
 }
 
-async function pairWatch(adb, ask) {
+async function pairWatch(adb, { pairAt, code, ask }) {
   const find = (type) => serviceAddress(attempt(adb, ["mdns", "services"]), type);
 
-  console.log(PAIRING_STEPS);
-  const code = await ask("The 6-digit code on the watch: ");
-  const pairAt =
-    (await waitFor(() => find("_adb-tls-pairing"), 10)) ?? (await ask("The IP address and port under the code: "));
+  if (!code) {
+    console.log(PAIRING_STEPS);
+    code = await ask("The 6-digit code on the watch: ");
+  }
+  pairAt ??= await waitFor(() => find("_adb-tls-pairing"), 10);
+  pairAt ??= await ask("The IP address and port under the code: ");
 
   // The watch's Wi-Fi dozes, so the first try often times out.
   let answer;
@@ -82,6 +84,7 @@ async function pairWatch(adb, ask) {
 Open Pair new device again for a new code, then rerun setup.`);
   }
 
+  console.log("Paired. Waiting for the watch to connect.");
   const watch = await waitFor(() => connectedWatch(adb), 10);
   if (watch) return watch;
   // Some networks block the discovery that adb normally connects through.
@@ -113,9 +116,9 @@ async function installApp(adb, watch, apk) {
   }
 }
 
-export async function setUpWatch({ url, key, apk, ask }) {
+export async function setUpWatch({ url, key, apk, ...pairing }) {
   const adb = findAdb();
-  const watch = connectedWatch(adb) ?? (await pairWatch(adb, ask));
+  const watch = connectedWatch(adb) ?? (await pairWatch(adb, pairing));
   await installApp(adb, watch, apk);
 
   // Over stdin: the watch logs the text of every adb command.

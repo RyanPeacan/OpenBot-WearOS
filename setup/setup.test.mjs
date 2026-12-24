@@ -105,6 +105,14 @@ test("asks for the addresses when the network hides the watch", async (t) => {
   assert.match(adb.read("commands"), /^-s watch-1 install/m);
 });
 
+test("needs no answers when it already has the code and address", async (t) => {
+  const adb = fakeAdb(t, `"pair 192.0.2.7:1 123456") echo watch-1 > connected; echo "Successfully paired" ;;`);
+
+  await setUpWatch({ ...connection, pairAt: "192.0.2.7:1", code: "123456", ask: () => assert.fail("asked a question") });
+
+  assert.match(adb.read("commands"), /^-s watch-1 install/m);
+});
+
 test("says why pairing failed", async (t) => {
   fakeAdb(t, `pair*) echo "Failed: Wrong password or connection was dropped." ;;`);
 

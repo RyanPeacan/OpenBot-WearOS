@@ -9,6 +9,11 @@ const HELP = `Sets up this Mac and your watch. Safe to run again.
   --apk <file>           Install this app file instead of the latest release
   --new-key              Make a new key. Watches with the old one stop working at once
   --remove               Remove the service, its key and its address from this Mac
+
+To run without questions:
+  --yes                  Agree to the public address
+  --pair <address>       The IP address and port under the watch's pairing code
+  --code <code>          The watch's 6-digit pairing code
 `;
 
 async function ask(question) {
@@ -29,8 +34,6 @@ function ownAddress(text) {
   return url.href.replace(/\/+$/, "");
 }
 
-const confirm = async (text) => /^y(es)?$/i.test(await ask(`${text}\nContinue? [y/N] `));
-
 async function main() {
   const { values: options } = parseArgs({
     options: {
@@ -38,6 +41,9 @@ async function main() {
       apk: { type: "string" },
       "new-key": { type: "boolean" },
       remove: { type: "boolean" },
+      yes: { type: "boolean" },
+      pair: { type: "string" },
+      code: { type: "string" },
       help: { type: "boolean" },
     },
   });
@@ -65,10 +71,14 @@ async function main() {
   console.log(`Service running: ${status.bots.length} bots, ${reachable} can receive messages.`);
   if (!status.online) console.log("OpenBot is closed. Open it to send messages.");
 
+  const confirm = async (text) => {
+    console.log(text);
+    return options.yes || /^y(es)?$/i.test(await ask("Continue? [y/N] "));
+  };
   const url = chosenUrl ?? (await openAddress(confirm));
   console.log(`Address: ${url}`);
 
-  await setUpWatch({ url, key, apk: options.apk, ask });
+  await setUpWatch({ url, key, apk: options.apk, pairAt: options.pair, code: options.code, ask });
   console.log("Done. Bots is open on your watch. You can turn Wireless debugging off again.");
 }
 
