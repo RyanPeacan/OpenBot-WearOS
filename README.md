@@ -32,6 +32,31 @@ A bot can only receive messages if **Local scripts** is on in its OpenBot permis
 
 If you have your own https address for the service on `127.0.0.1:28440`, pass it with `--url` and skip Tailscale.
 
+### Set up with an agent
+
+Copy this prompt into a coding agent that can run commands on your Mac:
+
+```text
+Set up OpenBot WearOS (https://github.com/RyanPeacan/OpenBot-WearOS) on this Mac and my Wear OS watch.
+
+Clone the repo, read its README, and install with its setup.mjs instead of your own steps. Setup can't ask me questions while you run it, so ask me yourself and pass my answers as options.
+
+1. Check what's missing: OpenBot, Node 24.2 or newer, Tailscale (installed and signed in), adb and Google Chrome. Ask me before you install anything.
+2. Setup gives this Mac's service a public address through Tailscale Funnel. Explain that only my watch's key opens it, and ask if that's OK. If it is, run setup with --yes. If Tailscale prints a link to approve Funnel, stop setup, show me the link, and run it again once I've approved it.
+3. If my watch isn't connected to adb, setup now stops and prints the steps to do on the watch. Walk me through them, then ask me for the code and the IP address and port on the Pair new device screen. Run setup again right away with --yes --pair <address> --code <code>. The code stops working when that screen closes.
+4. Ask me if my bots show up on the watch. Then tell me:
+   - how to let more bots receive messages, with Local scripts in OpenBot
+   - how to start talking to one bot by holding the side button. This replaces the watch's assistant, so ask me before you change it.
+   - how to remove everything
+
+If the watch causes trouble:
+- If it disconnects, ask me to wake it and check that Wireless debugging is still on. Don't keep retrying.
+- If it's paired but not found, ask me for the address at the top of the Wireless debugging screen, run adb connect with it, then run setup again.
+- If other devices are connected, use adb -s with the watch's serial.
+
+Never read, print or send the key that setup makes.
+```
+
 ### Side button
 
 Touch and hold a bot in the list to make it the default. Then make Bots the watch's digital assistant. On a Pixel Watch, that's **Settings > Apps & notifications > Default apps > Digital assistant app > Default digital assistant app**. Or run:
