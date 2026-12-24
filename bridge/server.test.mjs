@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
+import { createServer, request as sendRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -8,7 +8,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import { plainText } from "./plain-text.mjs";
 import { createBridge } from "./server.mjs";
 
-let dataDir, db, bridge, base, openbot, received, openbotReply, drawnLooks;
+let dataDir, db, bridge, base, openbot, received, openbotAgents, openbotReply, drawnLooks;
 
 const avatars = {
   versionFor(looks) {
@@ -60,12 +60,13 @@ beforeEach(async () => {
       message_json, group_start, group_first, group_id, turn_rank);
   `);
   received = [];
+  openbotAgents = [200, [{ id: "ada" }]];
   openbotReply = [202, { messageId: "m" }];
   openbot = createServer(async (request, response) => {
     let body = "";
     for await (const chunk of request) body += chunk;
     received.push({ path: request.url, auth: request.headers.authorization, body: body && JSON.parse(body) });
-    const [status, reply] = request.method === "GET" ? [200, [{ id: "ada" }]] : openbotReply;
+    const [status, reply] = request.method === "GET" ? openbotAgents : openbotReply;
     response.writeHead(status).end(JSON.stringify(reply));
   });
   mkdirSync(join(dataDir, "automation"));
@@ -115,6 +116,22 @@ test("still lists bots when OpenBot is closed", async () => {
   assert.equal(body.bots.length, 1);
 });
 
+test("treats an error from OpenBot like a closed OpenBot", async () => {
+  addBot("ada");
+  openbotAgents = [401, { error: "Wrong token" }];
+
+  const { status, body } = await get("/bots");
+
+  assert.equal(status, 200);
+  assert.deepEqual([body.online, body.bots[0].canSend], [false, false]);
+});
+
+test("gives a bot a color even if its hue is unknown", async () => {
+  addBot("ada", { avatarHue: 45 });
+
+  assert.match((await get("/bots")).body.bots[0].color, /^#[0-9a-f]{6}$/i);
+});
+
 test("points each bot at its avatar in the sheet", async () => {
   addBot("ada", { avatarSeed: "a", avatarHue: 30 });
   addBot("bob", { avatarSeed: "b", avatarColor: "#38bdf8" });
@@ -159,12 +176,14 @@ test("shows only what the user and the bot said", async () => {
   addMessage("ada", 4, { author: "system", type: "memory-changes" });
   addMessage("ada", 5, { type: "final_answer", text: "hello" });
   addMessage("ada", 6, { type: "agent_attachment", text: "", attachments: [{ name: "report.pdf" }] });
+  addMessage("ada", 7, { text: "done", attachments: null });
 
   const { body } = await get("/bots/ada/messages");
 
   assert.deepEqual(
     body.messages.map(({ mine, text }) => [mine, text]),
     [
+      [false, "done"],
       [false, "📎 report.pdf"],
       [false, "hello"],
       [true, "hi"],
@@ -206,9 +225,26 @@ test("passes on OpenBot's reason when it refuses a message", async () => {
   });
 });
 
-test("rejects an empty message and an unknown bot", async () => {
+test("keeps an emoji whole when it arrives in two pieces", async () => {
+  addBot("ada");
+  const body = Buffer.from(JSON.stringify({ text: "hi 🚀", id: "abc" }));
+  const middle = body.indexOf(Buffer.from("🚀")) + 2;
+
+  await new Promise((resolve, reject) => {
+    const options = { method: "POST", headers: { Authorization: "Bearer secret" } };
+    const sending = sendRequest(`${base}/bots/ada/messages`, options, (response) => response.resume().on("end", resolve));
+    sending.on("error", reject).write(body.subarray(0, middle));
+    setTimeout(() => sending.end(body.subarray(middle)), 50);
+  });
+
+  assert.equal(received[0].body.text, "hi 🚀");
+});
+
+test("rejects a message it can't use and an unknown bot", async () => {
   addBot("ada");
   assert.equal((await post("/bots/ada/messages", { text: "  ", id: "abc" })).status, 400);
+  assert.equal((await post("/bots/ada/messages", null)).status, 400);
+  assert.equal((await post("/bots/ada/messages", { text: "x".repeat(300_000), id: "abc" })).status, 400);
   assert.equal((await post("/bots/eve/messages", { text: "hi", id: "abc" })).status, 404);
   assert.equal(received.length, 0);
 });
@@ -218,14 +254,15 @@ test("turns Markdown into readable text", () => {
     "## Plan",
     "",
     "- **Ship** the `api`",
-    "* see [the docs](https://example.com)",
+    "* see [the docs](https://example.com/a_(b))",
     "",
     "| Name | Cost |",
     "| --- | ---: |",
     "| Ada | *5* |",
     "",
     "```js",
-    "a * b * c",
+    "# a * b * c",
+    "- **kwargs",
     "```",
     "snake_case stays, 2 * 3 stays",
   ].join("\n");
@@ -241,7 +278,8 @@ test("turns Markdown into readable text", () => {
       "Name · Cost",
       "Ada · 5",
       "",
-      "a * b * c",
+      "# a * b * c",
+      "- **kwargs",
       "snake_case stays, 2 * 3 stays",
     ].join("\n"),
   );
