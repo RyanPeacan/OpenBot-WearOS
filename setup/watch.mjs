@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
@@ -24,6 +24,15 @@ function findAdb() {
   return (args, options) => execFileSync(adb, args, { encoding: "utf8", stdio: ["pipe", "pipe", "pipe"], ...options });
 }
 
+/** What adb said, even if the command failed or got stuck. */
+function attempt(adb, args) {
+  try {
+    return adb(args, { timeout: 30_000 });
+  } catch (error) {
+    return `${error.stdout}${error.stderr}`;
+  }
+}
+
 /** The address of a service in the output of `adb mdns services`. */
 export function serviceAddress(listing, type) {
   const line = listing.split("\n").find((entry) => entry.includes(`${type}._tcp`));
@@ -35,9 +44,15 @@ export function readyDevices(listing) {
 }
 
 function connectedWatch(adb) {
-  return readyDevices(adb(["devices"])).find((serial) =>
-    adb(["-s", serial, "shell", "getprop ro.build.characteristics"]).includes("watch"),
+  const watches = readyDevices(adb(["devices"])).filter((serial) =>
+    attempt(adb, ["-s", serial, "shell", "getprop ro.build.characteristics"]).includes("watch"),
   );
+  if (watches.includes(process.env.ANDROID_SERIAL)) return process.env.ANDROID_SERIAL;
+  if (watches.length > 1) {
+    throw new Error(`Several watches are connected. Pick one, like: ANDROID_SERIAL=${watches[0]} node setup.mjs
+Connected: ${watches.join(", ")}`);
+  }
+  return watches[0];
 }
 
 async function waitFor(look, seconds) {
@@ -49,45 +64,59 @@ async function waitFor(look, seconds) {
 }
 
 async function pairWatch(adb, ask) {
+  const find = (type) => serviceAddress(attempt(adb, ["mdns", "services"]), type);
+
   console.log(PAIRING_STEPS);
   const code = await ask("The 6-digit code on the watch: ");
-  const address =
-    (await waitFor(() => serviceAddress(adb(["mdns", "services"]), "_adb-tls-pairing"), 10)) ??
-    (await ask("The IP address and port under the code: "));
+  const pairAt =
+    (await waitFor(() => find("_adb-tls-pairing"), 10)) ?? (await ask("The IP address and port under the code: "));
 
   // The watch's Wi-Fi dozes, so the first try often times out.
+  let answer;
   const paired = await waitFor(() => {
-    try {
-      return adb(["pair", address, code]).includes("Successfully paired");
-    } catch {
-      return false;
-    }
+    answer = attempt(adb, ["pair", pairAt, code]);
+    return answer.includes("Successfully paired");
   }, 4);
-  if (!paired) throw new Error("Pairing failed. Open Pair new device again for a new code, then rerun setup.");
+  if (!paired) {
+    throw new Error(`Pairing failed: ${answer.trim()}
+Open Pair new device again for a new code, then rerun setup.`);
+  }
 
-  const watch = await waitFor(() => connectedWatch(adb), 20);
-  if (!watch) throw new Error("The watch is paired but didn't connect. Turn Wireless debugging off and on, then rerun.");
-  return watch;
+  const watch = await waitFor(() => connectedWatch(adb), 10);
+  if (watch) return watch;
+  // Some networks block the discovery that adb normally connects through.
+  const connectAt =
+    find("_adb-tls-connect") ?? (await ask("The IP address and port at the top of the Wireless debugging screen: "));
+  attempt(adb, ["connect", connectAt]);
+  const connected = await waitFor(() => connectedWatch(adb), 10);
+  if (!connected) throw new Error("The watch is paired but didn't connect. Turn Wireless debugging off and on, then rerun.");
+  return connected;
 }
 
-async function downloadApp() {
-  const response = await fetch(LATEST_APP);
+async function downloadApp(folder) {
+  const response = await fetch(LATEST_APP, { signal: AbortSignal.timeout(120_000) });
   if (!response.ok) throw new Error(`Couldn't download the app (${response.status}). Build it and pass --apk instead.`);
-  const file = join(mkdtempSync(join(tmpdir(), "openbot-wearos-")), "openbot-wearos.apk");
+  const file = join(folder, "openbot-wearos.apk");
   writeFileSync(file, Buffer.from(await response.arrayBuffer()));
   return file;
+}
+
+async function installApp(adb, watch, apk) {
+  const folder = mkdtempSync(join(tmpdir(), "openbot-wearos-"));
+  try {
+    adb(["-s", watch, "install", "-r", apk ?? (await downloadApp(folder))]);
+  } catch (error) {
+    if (!error.stderr?.includes("UPDATE_INCOMPATIBLE")) throw error;
+    throw new Error(`The watch has a copy with another signature. Remove it first: adb -s ${watch} uninstall ${PACKAGE}`);
+  } finally {
+    rmSync(folder, { recursive: true });
+  }
 }
 
 export async function setUpWatch({ url, key, apk, ask }) {
   const adb = findAdb();
   const watch = connectedWatch(adb) ?? (await pairWatch(adb, ask));
-  const file = apk ?? (await downloadApp());
-  try {
-    adb(["-s", watch, "install", "-r", file]);
-  } catch (error) {
-    if (!error.stderr?.includes("UPDATE_INCOMPATIBLE")) throw error;
-    throw new Error(`The watch has a copy with another signature. Remove it first: adb uninstall ${PACKAGE}`);
-  }
+  await installApp(adb, watch, apk);
 
   // Over stdin: the watch logs the text of every adb command.
   const connect = `read -r url; read -r key; am broadcast --include-stopped-packages \

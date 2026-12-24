@@ -26,6 +26,8 @@ test("finds the port it already uses", () => {
 test("never opens a port that serves something else", () => {
   assert.equal(choosePort(serving(443, { "/": { Proxy: "http://127.0.0.1:3000" } }), HOST).port, 8443);
   assert.equal(choosePort(serving(443, { "/": ours, "/private": { Path: "/tmp" } }), HOST).port, 8443);
+  assert.equal(choosePort(serving(443, { "/bots": ours }), HOST).port, 8443);
+  assert.equal(choosePort({ Foreground: { session: serving(443, { "/": { Proxy: "http://127.0.0.1:3000" } }) } }, HOST).port, 8443);
   assert.equal(choosePort({ TCP: { 443: {}, 8443: {}, 10000: {} } }, HOST).port, undefined);
 });
 
@@ -40,37 +42,84 @@ adb-SERIAL-abc\t_adb-tls-pairing._tcp\t192.0.2.7:33627`;
   assert.deepEqual(readyDevices(devices), ["adb-1._adb-tls-connect._tcp"]);
 });
 
-// Knows one watch, which times out on the first try to pair.
-const FAKE_ADB = `#!/bin/sh
+// Acts like adb for the devices in the file "connected". Each test adds what is special about it.
+function fakeAdb(t, special = "") {
+  const folder = mkdtempSync(join(tmpdir(), "openbot-wearos-"));
+  const { PATH, ANDROID_SERIAL } = process.env;
+  t.after(() => {
+    process.env.PATH = PATH;
+    if (ANDROID_SERIAL) process.env.ANDROID_SERIAL = ANDROID_SERIAL;
+    else delete process.env.ANDROID_SERIAL;
+    rmSync(folder, { recursive: true });
+  });
+  delete process.env.ANDROID_SERIAL;
+  process.env.PATH = `${folder}:${PATH}`;
+  const script = `#!/bin/sh
 cd "$(dirname "$0")"
 echo "$*" >> commands
 case "$*" in
-  devices) echo "List of devices attached"; [ ! -e paired ] || printf 'watch-1\\tdevice\\n' ;;
+  ${special}
+  devices) echo "List of devices attached"; [ ! -e connected ] || sed 's/$/\\tdevice/' connected ;;
   "mdns services") printf 'adb-x\\t_adb-tls-pairing._tcp\\t192.0.2.7:33627\\n' ;;
-  "pair 192.0.2.7:33627 123456")
-    [ -e tried ] || { touch tried; echo "protocol fault" >&2; exit 1; }
-    touch paired; echo "Successfully paired to 192.0.2.7:33627" ;;
-  *ro.build.characteristics*) echo "nosdcard,watch" ;;
+  "pair 192.0.2.7:33627 123456") echo watch-1 > connected; echo "Successfully paired to 192.0.2.7:33627" ;;
+  "-s phone"*characteristics*) echo "nosdcard" ;;
+  *characteristics*) echo "nosdcard,watch" ;;
   *"am broadcast"*) cat > received; echo "Broadcast completed: result=-1" ;;
 esac
 `;
+  writeFileSync(join(folder, "adb"), script, { mode: 0o755 });
+  t.mock.method(console, "log", () => {});
+  return {
+    connect: (...serials) => writeFileSync(join(folder, "connected"), serials.map((serial) => `${serial}\n`).join("")),
+    read: (file) => readFileSync(join(folder, file), "utf8"),
+  };
+}
+
+const connection = { url: "https://mac.example", key: "the-key", apk: "app.apk" };
 
 test("pairs a new watch, installs the app and connects it", async (t) => {
-  const folder = mkdtempSync(join(tmpdir(), "openbot-wearos-"));
-  const { PATH } = process.env;
-  t.after(() => {
-    process.env.PATH = PATH;
-    rmSync(folder, { recursive: true });
-  });
-  writeFileSync(join(folder, "adb"), FAKE_ADB, { mode: 0o755 });
-  process.env.PATH = `${folder}:${PATH}`;
-  t.mock.method(console, "log", () => {});
+  const firstTryTimesOut = `"pair 192.0.2.7:33627 123456") [ -e tried ] && { echo watch-1 > connected; echo "Successfully paired"; exit; }
+    touch tried; echo "protocol fault" >&2; exit 1 ;;`;
+  const adb = fakeAdb(t, firstTryTimesOut);
 
-  await setUpWatch({ url: "https://mac.example", key: "the-key", apk: "app.apk", ask: async () => "123456" });
+  await setUpWatch({ ...connection, ask: async () => "123456" });
 
-  const commands = readFileSync(join(folder, "commands"), "utf8");
+  const commands = adb.read("commands");
   assert.match(commands, /^-s watch-1 install -r app\.apk$/m);
   assert.match(commands, /am start -n local\.openbotwearos\/\.MainActivity/);
-  assert.equal(readFileSync(join(folder, "received"), "utf8"), "https://mac.example\nthe-key\n");
+  assert.equal(adb.read("received"), "https://mac.example\nthe-key\n");
   assert.doesNotMatch(commands, /the-key/, "the watch would log it");
+});
+
+test("asks for the addresses when the network hides the watch", async (t) => {
+  const adb = fakeAdb(
+    t,
+    `"mdns services") echo "discovery is off" >&2; exit 1 ;;
+  "pair 192.0.2.7:1 123456") echo "Successfully paired" ;;
+  "connect 192.0.2.7:2") echo watch-1 > connected ;;`,
+  );
+  const answers = ["123456", "192.0.2.7:1", "192.0.2.7:2"];
+
+  await setUpWatch({ ...connection, ask: async () => answers.shift() });
+
+  assert.match(adb.read("commands"), /^-s watch-1 install/m);
+});
+
+test("says why pairing failed", async (t) => {
+  fakeAdb(t, `pair*) echo "Failed: Wrong password or connection was dropped." ;;`);
+
+  await assert.rejects(setUpWatch({ ...connection, ask: async () => "000000" }), /Wrong password/);
+});
+
+test("picks the watch among other devices, and asks which one if there are two", async (t) => {
+  const adb = fakeAdb(t);
+  adb.connect("phone-1", "watch-1");
+  await setUpWatch(connection);
+  assert.match(adb.read("commands"), /^-s watch-1 install/m);
+
+  adb.connect("phone-1", "watch-1", "watch-2");
+  await assert.rejects(setUpWatch(connection), /ANDROID_SERIAL/);
+  process.env.ANDROID_SERIAL = "watch-2";
+  await setUpWatch(connection);
+  assert.match(adb.read("commands"), /^-s watch-2 install/m);
 });

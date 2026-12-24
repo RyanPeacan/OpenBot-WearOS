@@ -13,23 +13,13 @@ const agents = join(library, "LaunchAgents");
 const plist = join(agents, `${LABEL}.plist`);
 const domain = `gui/${userInfo().uid}`;
 
-const launchAgent = `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key><string>${LABEL}</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>${process.execPath}</string>
-    <string>--disable-warning=ExperimentalWarning</string>
-    <string>${join(support, "bridge/server.mjs")}</string>
-  </array>
-  <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
-  <key>StandardErrorPath</key><string>${join(support, "error.log")}</string>
-</dict>
-</plist>
-`;
+const launchAgent = {
+  Label: LABEL,
+  ProgramArguments: [process.execPath, "--disable-warning=ExperimentalWarning", join(support, "bridge/server.mjs")],
+  RunAtLoad: true,
+  KeepAlive: true,
+  StandardErrorPath: join(support, "error.log"),
+};
 
 function stop() {
   try {
@@ -37,6 +27,11 @@ function stop() {
   } catch {
     // It wasn't running.
   }
+}
+
+function removeAgent() {
+  stop();
+  rmSync(plist, { force: true });
 }
 
 async function start() {
@@ -73,15 +68,20 @@ export async function installService({ newKey }) {
   if (newKey || !existsSync(keyFile)) {
     writeFileSync(keyFile, randomBytes(32).toString("base64url"), { mode: 0o600 });
   }
-  writeFileSync(plist, launchAgent);
+  execFileSync("plutil", ["-convert", "xml1", "-o", plist, "-"], { input: JSON.stringify(launchAgent) });
   stop();
   await start();
   const key = readFileSync(keyFile, "utf8");
-  return { key, status: await firstAnswer(key) };
+  try {
+    return { key, status: await firstAnswer(key) };
+  } catch (error) {
+    // Otherwise launchd would keep restarting a service that can't run.
+    removeAgent();
+    throw error;
+  }
 }
 
 export function removeService() {
-  stop();
-  rmSync(plist, { force: true });
+  removeAgent();
   rmSync(support, { recursive: true, force: true });
 }

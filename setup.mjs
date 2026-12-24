@@ -23,6 +23,12 @@ async function ask(question) {
   }
 }
 
+function ownAddress(text) {
+  const url = URL.parse(text);
+  if (url?.protocol !== "https:") throw new Error("--url must be an https address, like https://mac.example.com");
+  return url.href.replace(/\/+$/, "");
+}
+
 const confirm = async (text) => /^y(es)?$/i.test(await ask(`${text}\nContinue? [y/N] `));
 
 async function main() {
@@ -39,7 +45,7 @@ async function main() {
   if (process.platform !== "darwin") throw new Error("Setup only works on a Mac for now.");
   const [major, minor] = process.versions.node.split(".").map(Number);
   if (major < 24 || (major === 24 && minor < 2)) throw new Error("Setup needs Node 24.2 or newer.");
-  if (options.url && !options.url.startsWith("https://")) throw new Error("--url must start with https://");
+  const chosenUrl = options.url && ownAddress(options.url);
 
   // Loaded late: older versions of Node can't even read these files.
   const { installService, removeService } = await import("./setup/service.mjs");
@@ -48,7 +54,9 @@ async function main() {
 
   if (options.remove) {
     removeService();
-    closeAddress();
+    if (!closeAddress()) {
+      console.log("Tailscale isn't connected. If you used its address, connect it and run this again to close that too.");
+    }
     return console.log("Removed. To remove the app too: adb uninstall local.openbotwearos");
   }
 
@@ -57,7 +65,7 @@ async function main() {
   console.log(`Service running: ${status.bots.length} bots, ${reachable} can receive messages.`);
   if (!status.online) console.log("OpenBot is closed. Open it to send messages.");
 
-  const url = options.url?.replace(/\/$/, "") ?? (await openAddress(confirm));
+  const url = chosenUrl ?? (await openAddress(confirm));
   console.log(`Address: ${url}`);
 
   await setUpWatch({ url, key, apk: options.apk, ask });
