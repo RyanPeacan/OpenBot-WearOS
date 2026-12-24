@@ -11,6 +11,20 @@ const HELP = `Sets up this Mac and your watch. Safe to run again.
   --remove               Remove the service, its key and its address from this Mac
 `;
 
+async function ask(question) {
+  const terminal = createInterface({ input: process.stdin, output: process.stdout });
+  const noAnswer = new Promise((_, reject) => {
+    terminal.once("close", () => reject(new Error("\nStopped: setup needs an answer to go on.")));
+  });
+  try {
+    return (await Promise.race([terminal.question(question), noAnswer])).trim();
+  } finally {
+    terminal.close();
+  }
+}
+
+const confirm = async (text) => /^y(es)?$/i.test(await ask(`${text}\nContinue? [y/N] `));
+
 async function main() {
   const { values: options } = parseArgs({
     options: {
@@ -38,23 +52,16 @@ async function main() {
     return console.log("Removed. To remove the app too: adb uninstall local.openbotwearos");
   }
 
-  const terminal = createInterface({ input: process.stdin, output: process.stdout });
-  const ask = async (question) => (await terminal.question(question)).trim();
-  const confirm = async (text) => /^y(es)?$/i.test(await ask(`${text}\nContinue? [y/N] `));
-  try {
-    const { key, status } = await installService({ newKey: options["new-key"] });
-    const reachable = status.bots.filter((bot) => bot.canSend).length;
-    console.log(`Service running: ${status.bots.length} bots, ${reachable} can receive messages.`);
-    if (!status.online) console.log("OpenBot is closed. Open it to send messages.");
+  const { key, status } = await installService({ newKey: options["new-key"] });
+  const reachable = status.bots.filter((bot) => bot.canSend).length;
+  console.log(`Service running: ${status.bots.length} bots, ${reachable} can receive messages.`);
+  if (!status.online) console.log("OpenBot is closed. Open it to send messages.");
 
-    const url = options.url?.replace(/\/$/, "") ?? (await openAddress(confirm));
-    console.log(`Address: ${url}`);
+  const url = options.url?.replace(/\/$/, "") ?? (await openAddress(confirm));
+  console.log(`Address: ${url}`);
 
-    await setUpWatch({ url, key, apk: options.apk, ask });
-    console.log("Done. Bots is open on your watch. You can turn Wireless debugging off again.");
-  } finally {
-    terminal.close();
-  }
+  await setUpWatch({ url, key, apk: options.apk, ask });
+  console.log("Done. Bots is open on your watch. You can turn Wireless debugging off again.");
 }
 
 main().catch((error) => {
