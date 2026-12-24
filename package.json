@@ -1,0 +1,15 @@
+{
+  "name": "openbot-wearos",
+  "version": "1.0.0",
+  "description": "Talk to your OpenBot bots from a Wear OS watch",
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.2"
+  },
+  "scripts": {
+    "setup": "node setup.mjs",
+    "test": "node --test"
+  }
+}
