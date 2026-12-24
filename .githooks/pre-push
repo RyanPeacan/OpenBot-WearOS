@@ -1,2 +1,2 @@
 #!/bin/sh
-exec node scripts/check-private.mjs push
+exec node scripts/check-private.mjs push "$1"
