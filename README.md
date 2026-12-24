@@ -70,6 +70,7 @@ watch app  --https-->  Tailscale Funnel  -->  service on the Mac  -->  OpenBot
 
 - OpenBot's database isn't a public API, so an OpenBot update can break this. If chats stop loading, look at the queries in `bridge/server.mjs`.
 - The app checks for new messages only while it's open. It doesn't show notifications.
+- Other apps on the watch can open a bot's chat with the link `openbot-wearos://chat/<bot ID>`.
 - A new Funnel address can take a few minutes to work. Until then, the watch says it can't reach your Mac.
 - By default, OpenBot accepts 30 messages per bot per hour this way.
 
