@@ -1,0 +1,102 @@
+# OpenBot WearOS
+
+Talk to your [OpenBot](https://github.com/openbot-hub/openbot) bots from a Wear OS watch: scroll through them, read whole chats, dictate a message, check it and send it. Hold the side button to start talking to your default bot right away.
+
+![The bot list, a dictated message and a chat on a Pixel Watch 3](docs/screens.png)
+
+This is an unofficial project. It isn't made or supported by OpenBot or Google.
+
+## What you need
+
+- A Mac that runs OpenBot, with Node 24.2 or newer
+- A watch with Wear OS 5 or newer
+- [Tailscale](https://tailscale.com/download), so the watch can reach the Mac from anywhere
+- `adb`: `brew install --cask android-platform-tools`
+- Google Chrome, which draws the bot avatars. Without it, bots show their initial.
+
+Tested with OpenBot 0.95.0 and a Pixel Watch 3.
+
+## Set up
+
+```sh
+git clone https://github.com/RyanPeacan/OpenBot-WearOS.git
+cd OpenBot-WearOS
+node setup.mjs
+```
+
+Setup starts a small service on the Mac, asks before giving it a public address through [Tailscale Funnel](https://tailscale.com/kb/1223/funnel), pairs the watch, and installs and connects the app. Run it again after you update this repo, change your Node version or get a new watch.
+
+A bot can only receive messages if **Local scripts** is on in its OpenBot permissions. The others are read-only.
+
+If you have your own https address for the service on `127.0.0.1:28440`, pass it with `--url` and skip Tailscale.
+
+### Side button
+
+Touch and hold a bot in the list to make it the default. Then make Bots the watch's digital assistant. On a Pixel Watch, that's **Settings > Apps & notifications > Default apps > Digital assistant app > Default digital assistant app**. Or run:
+
+```sh
+adb shell cmd role add-role-holder android.app.role.ASSISTANT local.openbotwearos
+```
+
+This replaces Gemini on the button. Pick Gemini in the same setting to go back.
+
+## How it works
+
+```
+watch app  --https-->  Tailscale Funnel  -->  service on the Mac  -->  OpenBot
+```
+
+- `app/` is the watch app, in Kotlin and Compose.
+- `bridge/` is the service. It has no dependencies. It reads bots and chats from OpenBot's database, read-only, and sends messages through OpenBot's Local scripts API.
+- `setup.mjs` and `setup/` install both.
+
+| Request | Answer |
+| --- | --- |
+| `GET /bots` | The bots, latest message first |
+| `GET /bots/<id>/messages?before=<message id>` | 30 messages, newest first |
+| `POST /bots/<id>/messages` with `{"text", "id"}` | Sends a message. A repeated `id` is sent once. |
+| `GET /avatars/<version>` | Every avatar in one PNG |
+
+## Security
+
+- The address is public, but the service refuses every request without your key. Setup makes that key on your Mac: 256 random bits, stored in `~/Library/Application Support/openbot-wearos/key` and in the app's private storage on the watch.
+- Anyone with the key can read your bots' chats and message the bots that accept messages.
+- If you lose the watch, run `node setup.mjs --new-key`. The old key stops working at once, even if you quit before the watch step.
+- Only `adb` can change which Mac the app talks to.
+
+## Good to know
+
+- OpenBot's database isn't a public API, so an OpenBot update can break this. If chats stop loading, look at the queries in `bridge/server.mjs`.
+- The app checks for new messages only while it's open. It doesn't show notifications.
+- By default, OpenBot accepts 30 messages per bot per hour this way.
+
+## Development
+
+You need JDK 21 and the Android SDK.
+
+```sh
+npm test
+./gradlew assembleRelease
+node setup.mjs --apk app/build/outputs/apk/release/app-release.apk
+```
+
+Your own build has another signature than the released app, so remove that one first: `adb uninstall local.openbotwearos`.
+
+Run this once in your clone, so git refuses to commit or push your key, Tailscale address, home folder or git email:
+
+```sh
+git config core.hooksPath .githooks
+```
+
+Add anything else you want kept out to `.git/info/private-terms`, one per line.
+
+## Remove
+
+```sh
+node setup.mjs --remove
+adb uninstall local.openbotwearos
+```
+
+## License
+
+[PolyForm Noncommercial 1.0.0](LICENSE). The avatar code comes from OpenBot, which allows noncommercial use only. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
