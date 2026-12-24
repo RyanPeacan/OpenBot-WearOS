@@ -1,5 +1,6 @@
 package local.openbotwearos
 
+import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.compose.LocalActivity
@@ -34,7 +35,18 @@ import kotlinx.coroutines.delay
 class MainActivity : DictatingActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) openLink(intent)
         setContent { App() }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        openLink(intent)
+    }
+
+    /** Opens the chat in a link like openbot-wearos://chat/<bot ID>. */
+    private fun openLink(intent: Intent) {
+        intent.data?.lastPathSegment?.let(::openChat)
     }
 }
 
@@ -75,7 +87,7 @@ fun App() {
 
     LaunchedEffect(Unit) {
         activity.openings.collect { opening ->
-            nav.navigate("chat/${opening.bot}") { popUpTo("bots") }
+            nav.navigate("chat/${Uri.encode(opening.bot)}") { popUpTo("bots") }
             if (opening.said != null) nav.navigate("review/${opening.bot}/${Uri.encode(opening.said)}")
         }
     }

@@ -16,10 +16,18 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTop"
             android:taskAffinity="">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data
+                    android:host="chat"
+                    android:scheme="openbot-wearos" />
             </intent-filter>
         </activity>
         <!-- singleTop: with singleTask, a second report of the same hold would close the voice screen. -->
