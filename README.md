@@ -26,6 +26,8 @@ node setup.mjs
 
 Setup starts a small service on the Mac, asks before giving it a public address through [Tailscale Funnel](https://tailscale.com/kb/1223/funnel), pairs the watch, and installs and connects the app. Run it again after you update this repo, change your Node version or get a new watch.
 
+If `adb` sees more than one watch, setup asks you to pick one with `ANDROID_SERIAL`. For the other `adb` commands here, add `-s <serial>` if several devices are connected.
+
 A bot can only receive messages if **Local scripts** is on in its OpenBot permissions. The others are read-only.
 
 If you have your own https address for the service on `127.0.0.1:28440`, pass it with `--url` and skip Tailscale.
@@ -62,7 +64,7 @@ watch app  --https-->  Tailscale Funnel  -->  service on the Mac  -->  OpenBot
 - The address is public, but the service refuses every request without your key. Setup makes that key on your Mac: 256 random bits, stored in `~/Library/Application Support/openbot-wearos/key` and in the app's private storage on the watch.
 - Anyone with the key can read your bots' chats and message the bots that accept messages.
 - If you lose the watch, run `node setup.mjs --new-key`. The old key stops working at once, even if you quit before the watch step.
-- Only `adb` can change which Mac the app talks to.
+- Only `adb` and the watch's own system can change which Mac the app talks to.
 
 ## Good to know
 
@@ -83,13 +85,14 @@ node setup.mjs --apk app/build/outputs/apk/release/app-release.apk
 
 Your own build has another signature than the released app, so remove that one first: `adb uninstall local.openbotwearos`.
 
-Run this once in your clone, so git refuses to commit or push your key, Tailscale address, home folder or git email:
+Run this once in your clone, so git refuses to commit or push your key, Tailscale address, computer name, home folder or global git email:
 
 ```sh
 git config core.hooksPath .githooks
+git config user.email <your GitHub no-reply address>
 ```
 
-Add anything else you want kept out to `.git/info/private-terms`, one per line.
+Without the second line, your global git email is on every commit, so every push is blocked. Add anything else you want kept out to `.git/info/private-terms`, one per line.
 
 ## Remove
 
